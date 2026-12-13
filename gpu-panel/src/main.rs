@@ -2,6 +2,8 @@
 
 mod app;
 mod catalog;
+mod driver;
+mod driver_ui;
 mod drs;
 #[cfg(not(windows))]
 mod mock;

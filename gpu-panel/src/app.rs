@@ -1,4 +1,5 @@
 use crate::catalog::{self, Entry, Kind, Page};
+use crate::driver_ui::{DriverPage, Request};
 use crate::drs::{self, GpuInfo, ProfileInfo, Session, SettingValue, Source};
 use crate::nvapi::Handle;
 use crate::settings_db::SETTINGS;
@@ -13,6 +14,7 @@ enum Nav {
     Manage3D,
     Dlss,
     Backup,
+    Driver,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -52,6 +54,9 @@ pub struct App {
     backed_up: bool,
     backups: Vec<PathBuf>,
     status: Option<(String, bool)>,
+
+    drv: DriverPage,
+    pending_restore: Option<(PathBuf, String)>,
 }
 
 impl App {
@@ -89,7 +94,10 @@ impl App {
             backed_up: false,
             backups: Vec::new(),
             status: None,
+            drv: DriverPage::new(),
+            pending_restore: None,
         };
+        app.check_pending_restore();
         app.refresh_backups();
         #[cfg(not(windows))]
         app.preview_from_env();
@@ -104,6 +112,12 @@ impl App {
             "info" => self.nav = Nav::Info,
             "dlss" => self.nav = Nav::Dlss,
             "backup" => self.nav = Nav::Backup,
+            "driver" => self.nav = Nav::Driver,
+            "driver2" => {
+                self.nav = Nav::Driver;
+                self.drv.preselect = Some(2);
+                self.admin = true;
+            }
             "all" => self.show_all = true,
             "program" => {
                 self.tab = Tab::Program;
@@ -118,6 +132,73 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    fn current_driver(&self) -> String {
+        self.info.as_ref().map(|i| i.driver_version.clone()).unwrap_or_default()
+    }
+
+    fn gpu_name(&self) -> String {
+        self.info.as_ref().ok().and_then(|i| i.gpus.first().map(|g| g.0.clone())).unwrap_or_default()
+    }
+
+    /// After a clean install, offer to restore the 3D settings saved before it.
+    fn check_pending_restore(&mut self) {
+        let marker = sys::data_dir().join("pending-restore.txt");
+        let Ok(text) = std::fs::read_to_string(&marker) else { return };
+        let mut lines = text.lines();
+        let (Some(path), Some(old)) = (lines.next(), lines.next()) else { return };
+        if old.trim() != self.current_driver() && PathBuf::from(path).exists() {
+            self.pending_restore = Some((PathBuf::from(path), old.trim().to_string()));
+        }
+    }
+
+    fn handle_driver_request(&mut self, req: Request) {
+        match req {
+            Request::None => {}
+            Request::RelaunchAdmin => {
+                if sys::relaunch_as_admin() {
+                    std::process::exit(0);
+                }
+            }
+            Request::BackupThenInstall { entry, opts } => {
+                let backup = if opts.download_only || self.session.is_none() {
+                    None
+                } else {
+                    match self.make_backup(&format!("before-driver-{}", entry.version)) {
+                        Ok(p) => Some(p),
+                        Err(e) => {
+                            self.err(format!("3D 設定のバックアップに失敗したため中止しました: {e}"));
+                            return;
+                        }
+                    }
+                };
+                let cur = self.current_driver();
+                self.drv.start_job(entry, opts, backup, cur);
+            }
+        }
+    }
+
+    fn pending_restore_ui(&mut self, ui: &mut egui::Ui) {
+        let Some((path, old)) = self.pending_restore.clone() else { return };
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(
+                    Color32::from_rgb(240, 190, 60),
+                    format!("ドライバ {old} からの更新を検出しました。更新前の 3D 設定を復元しますか?"),
+                );
+                if ui.button("復元する").clicked() {
+                    self.restore_from(path.clone());
+                    let _ = std::fs::remove_file(sys::data_dir().join("pending-restore.txt"));
+                    self.pending_restore = None;
+                }
+                if ui.button("復元しない").clicked() {
+                    let _ = std::fs::remove_file(sys::data_dir().join("pending-restore.txt"));
+                    self.pending_restore = None;
+                }
+            });
+        });
+        ui.add_space(6.0);
     }
 
     fn ok(&mut self, msg: impl Into<String>) {
@@ -250,6 +331,9 @@ impl App {
         ui.label(RichText::new("3D 設定").strong());
         ui.selectable_value(&mut self.nav, Nav::Manage3D, "    3D 設定の管理");
         ui.selectable_value(&mut self.nav, Nav::Dlss, "    DLSS オーバーライド");
+        ui.add_space(6.0);
+        ui.label(RichText::new("ドライバ").strong());
+        ui.selectable_value(&mut self.nav, Nav::Driver, "    ドライバの管理");
         ui.add_space(6.0);
         ui.label(RichText::new("ツール").strong());
         ui.selectable_value(&mut self.nav, Nav::Backup, "    設定のバックアップと復元");
@@ -760,6 +844,13 @@ impl eframe::App for App {
         egui::Panel::left("nav").resizable(false).exact_size(230.0).show(ui, |ui| self.nav_ui(ui));
 
         egui::CentralPanel::default().show(ui, |ui| {
+            self.pending_restore_ui(ui);
+            if self.nav == Nav::Driver {
+                let (gpu, cur, admin) = (self.gpu_name(), self.current_driver(), self.admin);
+                let req = self.drv.ui(ui, &gpu, &cur, admin);
+                self.handle_driver_request(req);
+                return;
+            }
             if let Some(e) = self.load_error.clone() {
                 if self.nav != Nav::Info {
                     ui.colored_label(Color32::LIGHT_RED, format!("ドライバ設定にアクセスできません: {e}"));
@@ -771,6 +862,7 @@ impl eframe::App for App {
                 Nav::Manage3D => self.settings_ui(ui, Page::Manage3D),
                 Nav::Dlss => self.settings_ui(ui, Page::Dlss),
                 Nav::Backup => self.backup_ui(ui),
+                Nav::Driver => {}
             }
         });
     }

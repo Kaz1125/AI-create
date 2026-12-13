@@ -97,3 +97,20 @@ pub fn pick_file(filter: &str, exts: &[&str]) -> Option<PathBuf> {
 pub fn pick_file(_filter: &str, _exts: &[&str]) -> Option<PathBuf> {
     None
 }
+
+/// Opens an https URL in the default browser.
+pub fn open_url(url: &str) {
+    if !url.starts_with("https://") {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", url])
+            .creation_flags(0x0800_0000)
+            .spawn();
+    }
+    #[cfg(not(windows))]
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+}
