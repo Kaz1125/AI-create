@@ -2,7 +2,7 @@
 
 Windows のタスクバー上に、PC の使用率・温度・バッテリー、再生中のメディア、オーディオビジュアライザーを表示する常駐アプリです。Rust 製で、インストール不要の exe 1 つで動きます。
 
-**現在のバージョン: v5.4**（トレイアイコンのツールチップと右クリックメニュー下部に表示）。大きな機能追加で整数部、小さな修正・機能追加で小数第1位を +1 します。ビルド成果物（GitHub Actions の Artifacts）の名前の末尾にもバージョンが付きます（例: `taskbar-pulse-windows-x64-v5.4`）。バージョンは `Cargo.toml` の `version`（major.minor）で管理しています。
+**現在のバージョン: v5.5**（トレイアイコンのツールチップと右クリックメニュー下部に表示）。大きな機能追加で整数部、小さな修正・機能追加で小数第1位を +1 します。ビルド成果物（GitHub Actions の Artifacts）の名前の末尾にもバージョンが付きます（例: `taskbar-pulse-windows-x64-v5.5`）。バージョンは `Cargo.toml` の `version`（major.minor）で管理しています。
 
 ## できること
 
@@ -113,6 +113,23 @@ cargo zigbuild --release --target x86_64-pc-windows-gnu
 ```
 
 GitHub Actions（`.github/workflows/taskbar-pulse.yml`）でも Windows 用 exe をビルドして成果物として保存します。
+
+## スマートアプリコントロール (SAC) と署名
+
+Windows 11 のスマートアプリコントロール（SAC）が「オン」だと、この exe は起動をブロックされることがあります。SAC は、Microsoft のクラウドが安全と判断できないアプリについて、**信頼されたルート証明機関（Trusted Root Program）の証明書で署名されているか**を確認し、未署名ならブロックします（[SAC の FAQ](https://support.microsoft.com/kb/5008908)、[開発者向け: SAC 用のコード署名](https://learn.microsoft.com/windows/apps/develop/smart-app-control/code-signing-for-smart-app-control)）。自己署名証明書では通りません。また、SAC には「このアプリだけ許可」する例外設定がありません。
+
+### ブロックの確認
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\check-sac.ps1 -ExePath <exe のパス>
+```
+
+SAC の状態（オン / 評価 / オフ）、exe の署名状態、CodeIntegrity ログのブロック記録（イベント ID 3077）を表示します。
+
+### 署名する（証明書を入手した場合）
+
+- **ローカルで署名**: `scripts\sign.ps1`。証明書ストアのコード署名証明書で `signtool sign` → `signtool verify /pa` まで行います（Certum SimplySign などクラウド署名の証明書は、署名ツールにログインしてストアに見える状態にしてから実行）。
+- **GitHub Actions で署名**: Azure Artifact Signing を使う場合、リポジトリのシークレット `AZURE_TENANT_ID` / `AZURE_CLIENT_ID` / `AZURE_CLIENT_SECRET` と変数 `ARTIFACT_SIGNING_ENDPOINT` / `ARTIFACT_SIGNING_ACCOUNT` / `ARTIFACT_SIGNING_PROFILE` を設定すると、ビルド後に自動で署名します（未設定なら署名せずに従来どおり）。署名状態はジョブの Summary に出ます。※ Artifact Signing は個人開発者だと米国・カナダ在住のみが対象です（[Quickstart の前提条件](https://learn.microsoft.com/azure/artifact-signing/quickstart)）。
 
 ## 設定ファイル
 

@@ -10,6 +10,16 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    # Optional code signing with Azure Artifact Signing. The signing step runs only when
+    # these repository secrets / variables are set; otherwise the exe stays unsigned.
+    # See taskbar-pulse/README.md "スマートアプリコントロール (SAC) と署名".
+    env:
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+      SIGNING_ENDPOINT: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+      SIGNING_ACCOUNT: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+      SIGNING_PROFILE: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
     defaults:
       run:
         working-directory: taskbar-pulse
@@ -23,6 +33,26 @@ jobs:
       - name: Read version (major.minor) from Cargo.toml
         shell: bash
         run: echo "APP_VERSION=v$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([0-9]+)\.([0-9]+).*/\1.\2/')" >> "$GITHUB_ENV"
+      - name: Sign exe (Azure Artifact Signing, optional)
+        if: ${{ env.AZURE_CLIENT_SECRET != '' && env.SIGNING_ACCOUNT != '' && github.event_name != 'pull_request' }}
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ env.AZURE_TENANT_ID }}
+          azure-client-id: ${{ env.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ env.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ env.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ env.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ env.SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}\taskbar-pulse\target\release
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Show signature status
+        shell: pwsh
+        run: |
+          $s = Get-AuthenticodeSignature target/release/taskbar-pulse.exe
+          "Signature: $($s.Status)  $($s.SignerCertificate.Subject)" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
       - uses: actions/upload-artifact@v4
         with:
           name: taskbar-pulse-windows-x64-${{ env.APP_VERSION }}

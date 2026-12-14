@@ -167,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "taskbar-pulse"
-version = "5.4.0"
+version = "5.5.0"
 dependencies = [
  "embed-manifest",
  "rustfft",
