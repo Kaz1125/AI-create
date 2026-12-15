@@ -295,6 +295,7 @@ impl Drop for Session {
     }
 }
 
+#[derive(Clone)]
 pub struct GpuInfo {
     pub driver_version: String,
     pub branch: String,

@@ -453,8 +453,148 @@ pub fn windows_build() -> u32 {
     26100
 }
 
-/// Sample data for non-Windows preview builds.
-#[cfg(not(windows))]
+// ------------------------------------------------------------------ recommendation
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    Stable,
+    Latest,
+    Creator,
+}
+
+impl Purpose {
+    pub fn label(self) -> &'static str {
+        match self {
+            Purpose::Stable => "安定重視",
+            Purpose::Latest => "最新・新作ゲーム重視",
+            Purpose::Creator => "クリエイター(Studio)",
+        }
+    }
+}
+
+/// Whether a reason is a plain fact (dates, type) or an inference drawn from it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Basis {
+    Fact,
+    Inference,
+    Source,
+}
+
+#[derive(Clone, Debug)]
+pub struct Reco {
+    pub index: usize,
+    pub score: i32,
+    pub reasons: Vec<(Basis, String)>,
+}
+
+/// "Tue Dec 01, 2026" (Ajax API) or "2026-12-01".
+pub fn parse_date(s: &str) -> Option<chrono::NaiveDate> {
+    let s = s.trim();
+    chrono::NaiveDate::parse_from_str(s, "%a %b %d, %Y")
+        .or_else(|_| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d"))
+        .or_else(|_| chrono::NaiveDate::parse_from_str(s, "%b %d, %Y"))
+        .ok()
+}
+
+/// Scores drivers for a purpose. Only release dates and driver type are used, because no
+/// public per-GPU, per-driver performance or crash data exists to draw on.
+pub fn recommend(list: &[DriverEntry], purpose: Purpose, current: &str, today: chrono::NaiveDate) -> Vec<Reco> {
+    use Basis::*;
+    let cur = version_key(current);
+    let mut out = Vec::new();
+    for (i, e) in list.iter().enumerate() {
+        let studio = e.kind.is_studio();
+        match purpose {
+            Purpose::Latest if studio => continue,
+            Purpose::Creator if !studio => continue,
+            _ => {}
+        }
+        if matches!(e.kind, Kind::Other | Kind::Enterprise) {
+            continue;
+        }
+        let Some(date) = parse_date(&e.date) else { continue };
+        let age = (today - date).num_days();
+        // Next newer release of the same family (Game Ready vs Studio).
+        let next = list
+            .iter()
+            .filter(|o| o.kind.is_studio() == studio && version_key(&o.version) > version_key(&e.version))
+            .filter_map(|o| parse_date(&o.date))
+            .min();
+        let gap = next.map(|n| (n - date).num_days());
+        let newer_count = list
+            .iter()
+            .filter(|o| o.kind.is_studio() == studio && version_key(&o.version) > version_key(&e.version))
+            .count();
+
+        let mut score = 50;
+        let mut why = vec![(Fact, format!("{} / 公開 {}(公開から {age} 日)", e.kind.label(), date.format("%Y-%m-%d")))];
+        match purpose {
+            Purpose::Latest => {
+                score = 100 - 12 * newer_count as i32;
+                if newer_count == 0 {
+                    why.push((Fact, "この GPU 向けで最も新しい Game Ready ドライバです。".into()));
+                    why.push((Source, "NVIDIA は新作ゲーム向けの最適化を Game Ready ドライバで配布すると説明しています。".into()));
+                } else {
+                    why.push((Fact, format!("これより新しい Game Ready が {newer_count} 件あります。")));
+                }
+                if age < 3 {
+                    score -= 5;
+                    why.push((Inference, "公開直後のため、不具合報告はまだ少ない段階です。".into()));
+                }
+            }
+            Purpose::Stable | Purpose::Creator => {
+                if age < 14 {
+                    score -= 25;
+                    why.push((Inference, "公開から 2 週間未満。利用者の不具合報告が出揃っていない可能性があります。".into()));
+                } else if age <= 120 {
+                    score += 15;
+                    why.push((Inference, "公開から 2 週間〜4 か月。評判が出揃い、かつ新しめの期間です。".into()));
+                } else if age > 240 {
+                    score -= 20;
+                    why.push((Inference, "8 か月以上前の版。新しいゲームへの対応やセキュリティ修正が入っていない可能性があります。".into()));
+                }
+                if studio {
+                    score += if purpose == Purpose::Creator { 20 } else { 10 };
+                    why.push((Source, "Studio ドライバは主要クリエイティブアプリで長めにテストされ、長期安定性を重視すると NVIDIA が説明しています。".into()));
+                }
+                if purpose == Purpose::Creator && newer_count == 0 && age >= 7 {
+                    score += 10;
+                    why.push((Fact, "最新の Studio ドライバです。".into()));
+                }
+            }
+        }
+        match gap {
+            Some(g) if g <= 10 => {
+                score -= 20;
+                why.push((Fact, format!("{g} 日後に次の版が出ています。")));
+                why.push((Inference, "短期間で差し替えられた版は、不具合修正のための更新だった可能性があります。".into()));
+            }
+            Some(g) if g >= 21 && purpose != Purpose::Latest => {
+                score += 5;
+                why.push((Fact, format!("次の版まで {g} 日あり、急ぎの差し替えはありません。")));
+            }
+            _ => {}
+        }
+        if version_key(&e.version) == cur {
+            why.push((Fact, "現在インストールされている版です。問題が出ていなければ変更は不要です。".into()));
+        }
+        out.push(Reco { index: i, score, reasons: why });
+    }
+    out.sort_by(|a, b| b.score.cmp(&a.score).then(version_key(&list[b.index].version).cmp(&version_key(&list[a.index].version))));
+    out
+}
+
+/// True when the release notes / name mention the query (e.g. a game title).
+pub fn matches_query(e: &DriverEntry, q: &str) -> bool {
+    let q = q.trim().to_lowercase();
+    q.is_empty()
+        || e.version.contains(&q)
+        || e.name.to_lowercase().contains(&q)
+        || e.notes.to_lowercase().contains(&q)
+}
+
+/// Sample data for non-Windows preview builds and tests.
+#[cfg(any(test, not(windows)))]
 pub fn mock_list() -> Vec<DriverEntry> {
     let mk = |v: &str, k: Kind, d: &str| DriverEntry {
         version: v.into(),
@@ -464,7 +604,10 @@ pub fn mock_list() -> Vec<DriverEntry> {
         size: "905.12 MB".into(),
         url: format!("https://international.download.nvidia.com/Windows/{v}/{v}-desktop-win10-win11-64bit-international-dch-whql.exe"),
         pdf: Some(format!("https://us.download.nvidia.com/Windows/{v}/{v}-win11-win10-release-notes.pdf")),
-        notes: "Game Ready for 新作ゲーム\n・不具合修正: 一部ゲームでのクラッシュ\n・既知の問題: 特定のモニターでちらつき".into(),
+        notes: format!(
+            "Game Ready for {}\n・不具合修正: 一部ゲームでのクラッシュ\n・既知の問題: 特定のモニターでちらつき",
+            match v { "621.47" => "Skyline Racers 2", "621.24" => "Frost Hollow", "621.01" => "Iron Tide", "616.92" => "Starfall Odyssey", _ => "新作ゲーム" }
+        ),
     };
     vec![
         mk("621.47", Kind::GameReady, "Tue Dec 01, 2026"),
@@ -487,6 +630,20 @@ mod tests {
         assert_eq!(classify("https://international.download.nvidia.com/Windows/621.20/621.20-desktop-win10-win11-64bit-international-nsd-dch-whql.exe", false), Kind::Studio);
         assert_eq!(classify("https://international.download.nvidia.com/Windows/621.47/621.47-notebook-win10-win11-64bit-international-dch-whql.exe", false), Kind::Notebook);
         assert_eq!(classify("https://international.download.nvidia.com/Windows/Quadro_Certified/600.1/x.exe", false), Kind::Enterprise);
+    }
+
+    #[test]
+    fn recommend_stable() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+        let l = mock_list();
+        let r = recommend(&l, Purpose::Stable, "621.47", today);
+        // 621.47 is 14 days old; 621.24 was replaced 2 weeks later; 616.92 replaced after 35 days.
+        assert!(!r.is_empty());
+        let latest = recommend(&l, Purpose::Latest, "621.47", today);
+        assert_eq!(l[latest[0].index].version, "621.47");
+        let cr = recommend(&l, Purpose::Creator, "621.47", today);
+        assert!(l[cr[0].index].kind.is_studio());
+        assert_eq!(parse_date("Tue Dec 01, 2026"), chrono::NaiveDate::from_ymd_opt(2026, 12, 1));
     }
 
     #[test]

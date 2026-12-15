@@ -3,6 +3,19 @@
 NVIDIA コントロールパネル(2026年5月のドライバ 610.47 で GeForce 向け提供終了)の代わりに、
 ドライバ内の 3D 設定を読み書きする Windows アプリです。Rust + egui 製。
 
+## v3.0 で追加
+
+- **デザイン刷新**: ダークテーマ+カード型。3D 設定をカテゴリ(遅延とフレームレート / 同期 / 画質 / テクスチャ / その他)に分け、
+  各項目の下に説明を表示。設定の検索、カテゴリ絞り込み、「変更した項目だけ表示」、変更済み・未適用の行を色分け、
+  画面下に固定の「適用」バー。ホーム画面を追加。
+- **最適なドライバの検索**: 目的(安定重視 / 最新・新作ゲーム重視 / クリエイター Studio)を選ぶと上位 3 件を提示。
+  根拠を「事実(公開日・種類・次の版までの日数)」「推測」「出典」に分けて表示。「評判を検索」でブラウザ検索。
+  一覧はバージョンやゲーム名(リリースノート本文)で検索可能。性能の実測データは無いため評価に含めない。
+- **インストール方法の選択**: 通常(上書き) / クリーンインストールを説明付きカードで選択。
+- **設定プリセット**: 3D 設定 / DLSS 画面の「プリセットとして保存…」で、変更中の値に名前を付けて保存
+  (`%APPDATA%\GPU Panel\presets\*.json`)。グローバル / プログラム別に読み込み(「適用」で確定)、JSON 取り込み、
+  組み込みの例 4 種(G-SYNC 定番〔Blur Busters G-SYNC 101 準拠〕、低遅延、画質重視、静音・省電力)。
+
 ## v2.0 で追加: ドライバの管理
 
 - **ドライバ一覧**: NVIDIA のドライバ検索(DriverManualLookup、非公開仕様)から、この GPU / OS 向けの Game Ready / Studio ドライバを取得。
@@ -35,7 +48,7 @@ NVIDIA コントロールパネル(2026年5月のドライバ 610.47 で GeForce
 
 - Windows: `cargo build --release`
 - Linux からクロスビルド: `pip install ziglang cargo-zigbuild` → `cargo zigbuild --release --target x86_64-pc-windows-gnu`
-- Linux でのプレビュー: `cargo run`(GPU 無しのデモ用ダミードライバで起動。`GPU_PANEL_PREVIEW=program|dlss|info|backup|all|driver|driver2` で初期画面を指定)
+- Linux でのプレビュー: `cargo run`(GPU 無しのデモ用ダミードライバで起動。`GPU_PANEL_PREVIEW=program|dlss|info|backup|all|driver|driver2|presets|savepreset|loadpreset` で初期画面を指定)
 
 GitHub Actions(`.github/workflows/gpu-panel.yml`)が `gpu-panel-windows-x64-v<版>` という名前で exe を出力します。
 

@@ -145,3 +145,37 @@ pub static ENTRIES: &[Entry] = &[
         help: "NVAPI 名: Override DLSSG multi-frame count(0=オフ、1〜15)。RTX 50 シリーズ向け。値と倍率の対応は実機で要確認。",
         kind: Number { min: 0, max: 15, zero: Some("オフ"), unit: "" } },
 ];
+
+/// Groups shown as cards on the settings pages, in display order.
+pub const CATEGORIES: &[(Page, &str, &[u32])] = &[
+    (Manage3D, "遅延とフレームレート", &[0x007BA09E, 0x10835002, 0x10835016, 0x1057EB71]),
+    (Manage3D, "同期とリフレッシュレート", &[0x1194F158, 0x10A879CE, 0x00A879CF, 0x005A375C, 0x0064B541, 0x20FDD1F9]),
+    (Manage3D, "画質(アンチエイリアス・陰影)", &[0x00667329, 0x1074C972, 0x0098C1AC]),
+    (Manage3D, "テクスチャ", &[ANISO_MODE_LEVEL_ID, 0x00CE2691, 0x00E73211, 0x0019BB68, 0x002ECAF2]),
+    (Manage3D, "シェーダーキャッシュ・API・VR", &[0x00198FFF, 0x00AC8497, 0x20C1221E, 0x20D690F8, 0x10111133]),
+    (Dlss, "超解像度 (SR) と DLAA", &[0x10E41E01, 0x10E41DF3, 0x10AFB768, 0x10E41DF4]),
+    (Dlss, "レイ再構成 (RR)", &[0x10E41E02, 0x10E41DF7]),
+    (Dlss, "フレーム生成 (FG)", &[0x10E41E03, 0x104D6667]),
+];
+
+pub fn entry(id: u32) -> Option<&'static Entry> {
+    ENTRIES.iter().find(|e| e.id == id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_entry_has_one_category() {
+        for e in ENTRIES {
+            let n = CATEGORIES.iter().filter(|c| c.0 == e.page && c.2.contains(&e.id)).count();
+            assert_eq!(n, 1, "{}", e.label);
+        }
+        for c in CATEGORIES {
+            for id in c.2 {
+                assert!(entry(*id).is_some(), "0x{id:08X}");
+            }
+        }
+    }
+}
