@@ -213,7 +213,12 @@ impl DriverPage {
             );
             ui.add_space(6.0);
             if recos.is_empty() {
-                ui.label("この目的に合うドライバが一覧にありません。");
+                let undated = self.entries().iter().filter(|e| driver::parse_date(&e.date).is_none()).count();
+                if undated > 0 {
+                    ui.colored_label(theme::WARN, format!("{undated} 件の公開日を読み取れなかったため評価できませんでした(日付の形式: 「{}」)。", self.entries()[0].date));
+                } else {
+                    ui.label("この目的に合うドライバが一覧にありません。");
+                }
             }
             let list = self.entries().to_vec();
             for (rank, r) in recos.iter().take(3).enumerate() {
@@ -352,7 +357,8 @@ impl DriverPage {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&e.version).size(20.0).strong().color(Color32::WHITE));
                 theme::badge(ui, e.kind.label(), if e.kind.is_studio() { theme::INFO } else { theme::ACCENT });
-                ui.label(RichText::new(format!("{}  {}", e.date, e.size)).color(theme::MUTED));
+                let date = driver::parse_date(&e.date).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or(e.date.clone());
+                ui.label(RichText::new(format!("公開 {date}  {}", e.size)).color(theme::MUTED));
                 if let Some(pdf) = &e.pdf {
                     if ui.link("リリースノート (PDF)").clicked() {
                         crate::sys::open_url(pdf);

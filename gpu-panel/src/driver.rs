@@ -487,13 +487,26 @@ pub struct Reco {
     pub reasons: Vec<(Basis, String)>,
 }
 
-/// "Tue Dec 01, 2026" (Ajax API) or "2026-12-01".
+/// Parses the release date in any of the shapes NVIDIA uses, e.g. "2026 December 1"
+/// (seen on the live API, 2026-12), "Tue Dec 01, 2026" or "2026-12-01".
 pub fn parse_date(s: &str) -> Option<chrono::NaiveDate> {
-    let s = s.trim();
-    chrono::NaiveDate::parse_from_str(s, "%a %b %d, %Y")
-        .or_else(|_| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d"))
-        .or_else(|_| chrono::NaiveDate::parse_from_str(s, "%b %d, %Y"))
-        .ok()
+    const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    let tokens: Vec<String> = s
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(|t| t.to_ascii_lowercase())
+        .collect();
+    let month_name = tokens
+        .iter()
+        .find_map(|t| (t.len() >= 3 && t.chars().all(|c| c.is_ascii_alphabetic())).then(|| MONTHS.iter().position(|m| t.starts_with(m))).flatten());
+    let nums: Vec<u32> = tokens.iter().filter_map(|t| t.parse().ok()).collect();
+    let year = *nums.iter().find(|n| **n >= 1990)?;
+    let rest: Vec<u32> = nums.iter().copied().filter(|n| *n < 1990).collect();
+    let (month, day) = match month_name {
+        Some(m) => (m as u32 + 1, *rest.first()?),
+        None => (*rest.first()?, *rest.get(1)?),
+    };
+    chrono::NaiveDate::from_ymd_opt(year as i32, month, day)
 }
 
 /// Scores drivers for a purpose. Only release dates and driver type are used, because no
@@ -610,13 +623,13 @@ pub fn mock_list() -> Vec<DriverEntry> {
         ),
     };
     vec![
-        mk("621.47", Kind::GameReady, "Tue Dec 01, 2026"),
-        mk("621.24", Kind::GameReady, "Thu Nov 12, 2026"),
-        mk("621.20", Kind::Studio, "Tue Nov 10, 2026"),
-        mk("621.01", Kind::GameReady, "Tue Oct 27, 2026"),
-        mk("616.92", Kind::GameReady, "Tue Sep 22, 2026"),
-        mk("616.80", Kind::Studio, "Tue Sep 15, 2026"),
-        mk("610.88", Kind::GameReady, "Tue Jul 28, 2026"),
+        mk("621.47", Kind::GameReady, "2026 December 1"),
+        mk("621.24", Kind::GameReady, "2026 November 12"),
+        mk("621.20", Kind::Studio, "2026 November 10"),
+        mk("621.01", Kind::GameReady, "2026 October 27"),
+        mk("616.92", Kind::GameReady, "2026 September 22"),
+        mk("616.80", Kind::Studio, "2026 September 15"),
+        mk("610.88", Kind::GameReady, "2026 July 28"),
     ]
 }
 
@@ -643,7 +656,13 @@ mod tests {
         assert_eq!(l[latest[0].index].version, "621.47");
         let cr = recommend(&l, Purpose::Creator, "621.47", today);
         assert!(l[cr[0].index].kind.is_studio());
-        assert_eq!(parse_date("Tue Dec 01, 2026"), chrono::NaiveDate::from_ymd_opt(2026, 12, 1));
+        let d = chrono::NaiveDate::from_ymd_opt(2026, 12, 1);
+        assert_eq!(parse_date("Tue Dec 01, 2026"), d);
+        assert_eq!(parse_date("2026 December 1"), d);
+        assert_eq!(parse_date("2026-12-01"), d);
+        assert_eq!(parse_date("December 1, 2026"), d);
+        assert_eq!(parse_date("2026 September 22"), chrono::NaiveDate::from_ymd_opt(2026, 9, 22));
+        assert_eq!(parse_date(""), None);
     }
 
     #[test]
